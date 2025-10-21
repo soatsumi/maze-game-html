@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Maze Game – Mobile</title>
+  <style>
+    :root { --scale: 3; /* 描画拡大倍率（必要に応じて2〜4へ）*/ }
+    html, body { height: 100%; margin: 0; background:#0b0f1a; color:#e6f0ff; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif; }
+    .wrap { display:flex; flex-direction:column; align-items:center; gap:10px; padding:12px; }
+    canvas { image-rendering: pixelated; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.35); background:#030611; touch-action: none; }
+    .hud { display:flex; gap:12px; align-items:center; justify-content:center; font-weight:600; }
+    .hud .pill { background:#14203a; padding:4px 10px; border-radius:999px; }
+
+    .controls { position: relative; width: calc(120px); height: 120px; margin-top: 6px; }
+    .btn { position:absolute; width: 44px; height:44px; border-radius: 12px; border:1px solid #2a3b62; background:#0f1a33; color:#cfe0ff; font-weight:700; display:flex; align-items:center; justify-content:center; user-select:none; -webkit-user-select:none; touch-action: none; }
+    .btn:active { transform: translateY(1px); background:#132246; }
+    .btn.up { left: 38px; top: 0; }
+    .btn.down { left: 38px; bottom: 0; }
+    .btn.left { left: 0; top: 38px; }
+    .btn.right { right: 0; top: 38px; }
+
+    .startbar { display:flex; gap:10px; justify-content:center; align-items:center; }
+    .startbtn { border:0; border-radius: 12px; padding:10px 16px; background:#1b4d2f; color:#eafff4; font-weight:800; letter-spacing:.02em; box-shadow: 0 4px 14px rgba(10,40,20,.4); }
+    .startbtn:active { transform: translateY(1px); filter:brightness(1.05); }
+
+    @media (min-width: 768px) {
+      :root { --scale: 4; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game" width="136" height="120" aria-label="Maze Game"></canvas>
+    <div class="hud">
+      <div class="pill">SCORE: <span id="score">0</span></div>
+      <div class="pill">STAGE: <span id="stage">1</span></div>
+      <div class="pill">FRUITS: <span id="fruits">5</span></div>
+    </div>
+    <div class="startbar">
+      <button id="start" class="startbtn">START / RESTART</button>
+    </div>
+    <div class="controls" aria-label="方向パッド">
+      <div class="btn up" data-dir="up">▲</div>
+      <div class="btn down" data-dir="down">▼</div>
+      <div class="btn left" data-dir="left">◀</div>
+      <div class="btn right" data-dir="right">▶</div>
+    </div>
+    <div style="font-size:12px;opacity:.7;max-width:520px;text-align:center;line-height:1.5">
+      画面：136×120（ピクセルアート）。仮想Dパッドで操作（↑↓←→）。<br>
+      キーボードでも操作可能（↑↓←→ / スペースで開始）。
+    </div>
+  </div>
+
+  <script>
+  // ===== 基本設定 =====
+  const WIDTH = 136, HEIGHT = 120, SIZE = 8;   // タイルサイズ8px
+  const ROW = 15, COL = 17;
+  const WALL = 4; // 4以上は壁
+
+  const TITLE=0, PLAY=1, OVER=2, CLEAR=3;
+  const UP=0, DOWN=1, LEFT=2, RIGHT=3;
+
+  // ===== 画面準備（拡大スケール） =====
+  const cvs = document.getElementById('game');
+  const ctx = cvs.getContext('2d');
+  const scale = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--scale')) || 3;
+  cvs.style.width = (WIDTH * scale) + 'px';
+  cvs.style.height = (HEIGHT * scale) + 'px';
+  ctx.imageSmoothingEnabled = false;
+
+  // ===== UI要素 =====
+  const scoreEl = document.getElementById('score');
+  const stageEl = document.getElementById('stage');
+  const fruitsEl = document.getElementById('fruits');
+  const startBtn = document.getElementById('start');
+
+  // ===== 迷路（Python版を移植） =====
+  const baseMaze = [
+    [4,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,4],
+    [6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6],
+    [6,0,4,0,4,5,5,4,0,4,5,5,4,0,4,0,6],
+    [6,0,6,0,0,0,0,0,0,0,0,0,0,0,6,0,6],
+    [6,0,6,0,4,5,5,4,0,4,5,5,4,0,6,0,6],
+    [6,0,4,0,0,0,0,0,0,6,0,0,0,0,4,0,6],
+    [6,0,0,0,4,0,0,4,0,4,0,0,4,0,0,0,6],
+    [6,0,0,4,4,4,0,0,0,0,0,4,4,4,0,0,6],
+    [6,0,0,0,4,0,0,4,0,4,0,0,4,0,0,0,6],
+    [6,0,4,0,0,0,0,6,0,0,0,0,0,0,4,0,6],
+    [6,0,6,0,4,5,5,4,0,4,5,5,4,0,6,0,6],
+    [6,0,6,0,0,0,0,0,0,0,0,0,0,0,6,0,6],
+    [6,0,4,5,5,5,5,4,0,4,5,5,5,5,4,0,6],
+    [6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6],
+    [4,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,4]
+  ];
+
+  // ===== 可変のゲーム状態 =====
+  let maze = JSON.parse(JSON.stringify(baseMaze));
+  let scene = TITLE;
+  let timer = 0, stage = 1, score = 0, fruits = 5;
+
+  // プレイヤー
+  let pl_x=12, pl_y=12, pl_dir=DOWN, pl_steps=0;
+
+  // モンスター（ステージ数だけ出現）
+  let mon_x=[], mon_y=[], mon_dir=[], mon_steps=[];
+
+  function resetMaze(){
+    maze = JSON.parse(JSON.stringify(baseMaze));
+  }
+
+  function initPlayer(){
+    pl_x = 12; pl_y = 12; pl_dir = DOWN; pl_steps = 0;
+  }
+
+  function initMonster(){
+    mon_x.length=0; mon_y.length=0; mon_dir.length=0; mon_steps.length=0;
+    for(let i=0;i<stage;i++){
+      mon_x.push(68); mon_y.push(60); mon_dir.push(i%4); mon_steps.push(0);
+    }
+  }
+
+  // ===== 入力（キーボード） =====
+  const keys = { up:false, down:false, left:false, right:false, space:false };
+  addEventListener('keydown', e=>{ if(e.key==='ArrowUp')keys.up=true; if(e.key==='ArrowDown')keys.down=true; if(e.key==='ArrowLeft')keys.left=true; if(e.key==='ArrowRight')keys.right=true; if(e.key===' ')keys.space=true; });
+  addEventListener('keyup', e=>{ if(e.key==='ArrowUp')keys.up=false; if(e.key==='ArrowDown')keys.down=false; if(e.key==='ArrowLeft')keys.left=false; if(e.key==='ArrowRight')keys.right=false; if(e.key===' ')keys.space=false; });
+
+  // ===== 入力（タッチDパッド） =====
+  const pad = document.querySelector('.controls');
+  pad.querySelectorAll('.btn').forEach(btn=>{
+    const dir = btn.getAttribute('data-dir');
+    const set = (val)=>{
+      if(dir==='up') keys.up=val; else if(dir==='down') keys.down=val; else if(dir==='left') keys.left=val; else if(dir==='right') keys.right=val;
+    }
+    const start=(e)=>{ e.preventDefault(); set(true); }
+    const end=(e)=>{ e.preventDefault(); set(false); }
+    btn.addEventListener('touchstart', start, {passive:false});
+    btn.addEventListener('touchend', end, {passive:false});
+    btn.addEventListener('touchcancel', end, {passive:false});
+    btn.addEventListener('mousedown', start);
+    addEventListener('mouseup', end);
+    btn.addEventListener('mouseleave', end);
+  });
+
+  startBtn.addEventListener('click', ()=>{
+    scene = PLAY; stage = 1; score = 0; fruits = stage*5; resetMaze(); initPlayer(); initMonster(); updateHUD();
+  });
+
+  function updateHUD(){
+    scoreEl.textContent = score;
+    stageEl.textContent = stage;
+    fruitsEl.textContent = fruits;
+  }
+
+  // ===== 迷路描画 =====
+  function drawMaze(){
+    for(let y=0;y<ROW;y++){
+      for(let x=0;x<COL;x++){
+        const v = maze[y][x];
+        // 床
+        ctx.fillStyle = '#0b1222';
+        ctx.fillRect(x*SIZE, y*SIZE, SIZE, SIZE);
+        // 壁
+        if(v>=WALL){
+          ctx.fillStyle = '#203459';
+          ctx.fillRect(x*SIZE, y*SIZE, SIZE, SIZE);
+          ctx.fillStyle = '#2f4b7f';
+          ctx.fillRect(x*SIZE+1, y*SIZE+1, SIZE-2, SIZE-2);
+        }
+        // フルーツ（1..3）
+        if(v>=1 && v<=3){
+          ctx.fillStyle = (v===1?'#ffda6a': v===2?'#ff8fa3':'#7dffb6');
+          ctx.beginPath();
+          ctx.arc(x*SIZE+SIZE/2, y*SIZE+SIZE/2, 2, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // ===== プレイヤーの移動 =====
+  function movePlayer(){
+    const ax = (pl_x/ SIZE)|0;
+    const ay = (pl_y/ SIZE)|0;
+    // フルーツ取得
+    if(maze[ay][ax] >=1 && maze[ay][ax] <=3){
+      score += maze[ay][ax]*100; fruits--; maze[ay][ax]=0; updateHUD();
+    }
+
+    if(pl_steps===0){
+      if(keys.up && maze[ay-1][ax] < WALL){ pl_dir=UP; pl_steps=4; }
+      else if(keys.down && maze[ay+1][ax] < WALL){ pl_dir=DOWN; pl_steps=4; }
+      else if(keys.left && maze[ay][ax-1] < WALL){ pl_dir=LEFT; pl_steps=4; }
+      else if(keys.right && maze[ay][ax+1] < WALL){ pl_dir=RIGHT; pl_steps=4; }
+    }
+    if(pl_steps>0){
+      if(pl_dir===UP) pl_y -= 2;
+      if(pl_dir===DOWN) pl_y += 2;
+      if(pl_dir===LEFT) pl_x -= 2;
+      if(pl_dir===RIGHT) pl_x += 2;
+      pl_steps--;
+    }
+  }
+
+  function drawPlayer(){
+    // 点滅する2フレーム風
+    const mouth = (frame>>2)%2===0 ? 1 : 0;
+    ctx.fillStyle = '#f7ff6a';
+    ctx.fillRect(pl_x-4, pl_y-4, 8, 8);
+    // 目
+    ctx.fillStyle = '#18223a';
+    ctx.fillRect(pl_x-2, pl_y-3, 1, 1);
+    // 簡易アニメ（口）
+    if(mouth){ ctx.clearRect(pl_x-1, pl_y+1, 2, 2); }
+  }
+
+  // ===== モンスター =====
+  function moveMonster(){
+    for(let i=0;i<stage;i++){
+      if(mon_steps[i]===0){
+        const ax = (mon_x[i]/SIZE)|0, ay = (mon_y[i]/SIZE)|0;
+        const r = (Math.random()*10)|0;
+        if(i===0 && r===0 && maze[ay][ax]===0){
+          maze[ay][ax] = 1 + ((Math.random()*3)|0); // 1..3のフルーツ設置
+        }
+        if(r===1){ mon_dir[i] = (Math.random()*4)|0; }
+        if(r>7){
+          if(mon_dir[i]===UP    && maze[ay-1][ax] < WALL) mon_steps[i]=8;
+          if(mon_dir[i]===DOWN  && maze[ay+1][ax] < WALL) mon_steps[i]=8;
+          if(mon_dir[i]===LEFT  && maze[ay][ax-1] < WALL) mon_steps[i]=8;
+          if(mon_dir[i]===RIGHT && maze[ay][ax+1] < WALL) mon_steps[i]=8;
+        }
+      }
+      if(mon_steps[i]>0){
+        if(mon_dir[i]===UP) mon_y[i]-=1;
+        if(mon_dir[i]===DOWN) mon_y[i]+=1;
+        if(mon_dir[i]===LEFT) mon_x[i]-=1;
+        if(mon_dir[i]===RIGHT) mon_x[i]+=1;
+        mon_steps[i]--;
+      }
+    }
+  }
+
+  function drawMonster(){
+    const blink = ((frame>>3)%2)===0;
+    for(let i=0;i<stage;i++){
+      ctx.fillStyle = blink? '#8fd3ff':'#58a6ff';
+      ctx.fillRect(mon_x[i]-4, mon_y[i]-4, 8, 8);
+      ctx.fillStyle = '#0b1222';
+      ctx.fillRect(mon_x[i]-1, mon_y[i]-1, 2, 2);
+    }
+  }
+
+  function hitCheck(){
+    for(let i=0;i<stage;i++){
+      const dx = Math.abs(mon_x[i]-pl_x), dy = Math.abs(mon_y[i]-pl_y);
+      if(dx<6 && dy<6) return true;
+    }
+    return false;
+  }
+
+  // ===== メインループ =====
+  let frame = 0;
+  function loop(){
+    frame++;
+    // 更新
+    if(scene===TITLE){
+      if(keys.space){ startBtn.click(); keys.space=false; }
+    } else if(scene===PLAY){
+      movePlayer();
+      moveMonster();
+      if(fruits===0){ scene=CLEAR; timer=150; }
+      if(hitCheck()){ scene=OVER; timer=150; }
+    } else if(scene===OVER || scene===CLEAR){
+      timer--; if(timer<=0){
+        if(scene===OVER){ scene=TITLE; }
+        else { // CLEAR → 次ステージ
+          scene=PLAY; stage++; fruits=stage*5; initPlayer(); initMonster(); updateHUD();
+        }
+      }
+    }
+
+    // 描画
+    ctx.clearRect(0,0,WIDTH,HEIGHT);
+    drawMaze();
+    if(scene===PLAY){
+      drawPlayer();
+      drawMonster();
+    }
+
+    // タイトル/メッセージ
+    ctx.fillStyle = '#e6f0ff';
+    ctx.font = '6px monospace';
+    if(scene===TITLE){
+      centerText('MAZE GAME', 25);
+      if(((frame>>4)&1)===0) centerText('[START] を押す', HEIGHT-30);
+    }
+    if(scene===OVER){ centerText('GAME OVER', 25); }
+    if(scene===CLEAR){ centerText('STAGE CLEAR', 25); }
+
+    requestAnimationFrame(loop);
+  }
+
+  function centerText(text, y){
+    const w = ctx.measureText(text).width; // 6pxフォント前提でもOK
+    ctx.fillText(text, (WIDTH - w)/2, y);
+  }
+
+  // 初期状態
+  updateHUD();
+  resetMaze();
+  initPlayer();
+  initMonster();
+  requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
